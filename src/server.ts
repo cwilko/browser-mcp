@@ -121,7 +121,10 @@ function buildServer(session: Session): McpServer {
     async ({ ref }) => {
       const page = await pageOf(session);
       return pageAction(session, currentSite(page), false, async (p) => {
-        await p.locator(`aria-ref=${ref}`).click();
+        const target = p.locator(`aria-ref=${ref}`);
+        // Open links in this tab, not a new one (the agent only sees its own tab).
+        await target.evaluate((el) => (el as unknown as { closest(s: string): { removeAttribute(a: string): void } | null }).closest("a")?.removeAttribute("target"));
+        await target.click();
       });
     },
   );

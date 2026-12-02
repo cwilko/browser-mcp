@@ -1,13 +1,25 @@
 // One headed Google Chrome with a persistent profile, shared by all sessions (each session gets its own tab). Started on
 // first use and closed after BROWSER_IDLE_MS with no open session. Patchright's guidance for the least detectable setup:
 // channel "chrome", headless false, viewport null, no custom user agent or headers.
-import { chromium, type BrowserContext, type Page, type Response } from "patchright";
+import { chromium, type BrowserContext, type Page, type Request, type Response } from "patchright";
 import { config } from "./config.js";
 import { checkPageUrl, closeSite, isBlockedHost, siteOf } from "./limits.js";
 
 let context: Promise<BrowserContext> | undefined;
 let openPages = 0;
 let idleTimer: NodeJS.Timeout | undefined;
+
+// A new tab's first navigation is issued before its frame exists, and request.frame() then throws: that request is a
+// top-level page load, so the allow-list applies to it.
+function isTopLevel(request: Request): boolean {
+  if (!request.isNavigationRequest()) return false;
+  try {
+    return request.frame().parentFrame() === null;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("issued before the frame is created")) return true;
+    throw error;
+  }
+}
 
 async function launch(): Promise<BrowserContext> {
   console.log("launching Chrome");
@@ -24,7 +36,7 @@ async function launch(): Promise<BrowserContext> {
   await ctx.route("**/*", (route) => {
     const request = route.request();
     const host = new URL(request.url()).hostname;
-    const topLevel = request.isNavigationRequest() && request.frame().parentFrame() === null;
+    const topLevel = isTopLevel(request);
     if (isBlockedHost(host) || (topLevel && !siteOf(host))) {
       console.log(`aborted request to ${host} (${topLevel ? "page" : request.resourceType()})`);
       return route.abort("blockedbyclient");
@@ -42,6 +54,11 @@ export async function newPage(): Promise<Page> {
   idleTimer = undefined;
   context ??= launch();
   const page = await (await context).newPage();
+  // The agent sees only its own tab: a popup or new tab the page opens is closed (click also strips target=).
+  page.on("popup", (popup) => {
+    console.log(`closing popup ${popup.url()}`);
+    void popup.close();
+  });
   openPages += 1;
   return page;
 }
