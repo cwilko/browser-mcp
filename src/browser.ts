@@ -62,11 +62,12 @@ export async function closePage(page: Page): Promise<void> {
 // ---- Bot checks ----
 
 const CHALLENGE_TITLE = /just a moment|attention required|access denied|access to this page has been denied|human touch|verify you are human|are you a robot|security check|pardon our interruption/i;
-const CHALLENGE_FRAME = /challenges\.cloudflare\.com|captcha|perimeterx|px-cloud|datadome/i;
-
-async function isChallenge(page: Page): Promise<boolean> {
+// Sites load bot-protection sensors and reCAPTCHA frames on normal pages, so a frame alone is not a challenge: only a
+// challenge title, PerimeterX's captcha element, or a Cloudflare challenge frame on a page that was refused (403/503).
+async function isChallenge(page: Page, refused: boolean): Promise<boolean> {
   if (CHALLENGE_TITLE.test(await page.title())) return true;
-  return page.frames().some((frame) => CHALLENGE_FRAME.test(frame.url()));
+  if ((await page.locator("#px-captcha").count()) > 0) return true;
+  return refused && page.frames().some((frame) => frame.url().includes("challenges.cloudflare.com"));
 }
 
 /**
@@ -75,12 +76,13 @@ async function isChallenge(page: Page): Promise<boolean> {
  */
 export async function afterLoad(page: Page, site: string, response: Response | null): Promise<void> {
   if (response?.status() === 429) throw closeSite(site, "HTTP 429 Too Many Requests");
+  const refused = response?.status() === 403 || response?.status() === 503;
   const deadline = Date.now() + config.challengeWaitMs;
-  let challenged = await isChallenge(page);
+  let challenged = await isChallenge(page, refused);
   if (challenged) console.log(`bot check on ${site}, waiting up to ${config.challengeWaitMs} ms`);
   while (challenged && Date.now() < deadline) {
     await page.waitForTimeout(1000);
-    challenged = await isChallenge(page);
+    challenged = await isChallenge(page, refused);
   }
   if (challenged) throw closeSite(site, `bot check did not clear within ${config.challengeWaitMs / 1000} s: "${await page.title()}"`);
   checkPageUrl(page.url());
