@@ -90,12 +90,16 @@ const upworkPassword = (page: Page) => page.locator("input[type=password]");
 const upworkAnswer = (page: Page) => page.locator("input[name*=answer i], input[placeholder*=answer i]");
 const upworkRemember = (page: Page) => page.locator("input[type=checkbox][name*=remember i]");
 
-/** After a login form is submitted: the signed-in site, the new-device security question, or neither. */
-async function upworkOutcome(page: Page): Promise<UpworkOutcome> {
+/**
+ * After a login form is submitted: the signed-in site, the new-device security question, or neither. With
+ * `afterAnswer`, the question's input is still on screen while the answer is checked, so only leaving the login page
+ * counts.
+ */
+async function upworkOutcome(page: Page, afterAnswer = false): Promise<UpworkOutcome> {
   const deadline = Date.now() + OUTCOME_WAIT_MS;
   while (Date.now() < deadline) {
     if (!UPWORK_LOGIN_PATH.test(new URL(page.url()).pathname)) return "signed-in";
-    if (await upworkAnswer(page).first().isVisible()) return "question";
+    if (!afterAnswer && (await upworkAnswer(page).first().isVisible())) return "question";
     await page.waitForTimeout(1000);
   }
   return "stuck";
@@ -128,9 +132,8 @@ const upwork: SiteLogin = {
         const remember = upworkRemember(p).first();
         if (await remember.isVisible()) await remember.check();
         await input.press("Enter");
-        result.outcome = await upworkOutcome(p);
+        result.outcome = await upworkOutcome(p, true);
       });
-      if (result.outcome === "question") throw new LoginError("the security answer was not accepted");
     }
     if (result.outcome !== "signed-in") throw new LoginError(`still on the login page after submitting (${await pageSummary(page)})`);
   },
