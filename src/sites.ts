@@ -42,14 +42,27 @@ function credential(name: string): string {
 const FIELD_WAIT_MS = 15000;
 const OUTCOME_WAIT_MS = 20000;
 
-async function field(page: Page, selector: string, what: string): Promise<Locator> {
-  const locator = page.locator(selector);
+async function field(page: Page, locator: Locator, what: string): Promise<Locator> {
   try {
-    await locator.waitFor({ state: "visible", timeout: FIELD_WAIT_MS });
+    await locator.first().waitFor({ state: "visible", timeout: FIELD_WAIT_MS });
   } catch {
-    throw new LoginError(`${what} (${selector}) did not appear on ${page.url()} ("${await page.title()}")`);
+    throw new LoginError(`${what} did not appear on ${page.url()} (${await pageSummary(page)})`);
   }
-  return locator;
+  return locator.first();
+}
+
+/** Title, headings, inputs and alerts of a page, to say where a login got stuck. Never includes input values. */
+async function pageSummary(page: Page): Promise<string> {
+  const texts = async (locator: Locator) => (await locator.allInnerTexts()).map((t) => t.trim().replace(/\s+/g, " ")).filter(Boolean);
+  const headings = await texts(page.getByRole("heading"));
+  const alerts = await texts(page.locator("[role=alert], [aria-live=assertive], .has-error, .form-message-error"));
+  const inputs = await page.locator("input:visible").evaluateAll((els) =>
+    els.map((el) => {
+      const e = el as unknown as { type: string; id: string; name: string; getAttribute(a: string): string | null };
+      return `${e.type}${e.id ? `#${e.id}` : ""}${e.name ? `[name=${e.name}]` : ""}${e.getAttribute("aria-label") ? ` "${e.getAttribute("aria-label")}"` : ""}${e.getAttribute("placeholder") ? ` placeholder "${e.getAttribute("placeholder")}"` : ""}`;
+    }),
+  );
+  return [`title "${await page.title()}"`, `headings: ${headings.join(" | ") || "none"}`, `inputs: ${inputs.join(", ") || "none"}`, ...(alerts.length ? [`page says: ${alerts.join(" | ")}`] : [])].join("; ");
 }
 
 // Playwright errors are replaced so no message can carry the typed value.
@@ -63,53 +76,58 @@ async function typeSecret(input: Locator, value: string, what: string): Promise<
 }
 
 // ---- Upwork ----
+// Fields are found by their accessible name or input type, and forms submitted with Enter: Upwork has changed its
+// element ids before.
 
 const UPWORK_LOGIN_PATH = /^\/ab\/account-security\/login(\/|$)/;
 
 type UpworkOutcome = "signed-in" | "question" | "stuck";
+
+const upworkEmail = (page: Page) => page.getByRole("textbox", { name: /username or email/i });
+const upworkPassword = (page: Page) => page.locator("input[type=password]");
+// The new-device security question.
+const upworkAnswer = (page: Page) => page.getByRole("textbox", { name: /answer/i });
 
 /** After a login form is submitted: the signed-in site, the new-device security question, or neither. */
 async function upworkOutcome(page: Page): Promise<UpworkOutcome> {
   const deadline = Date.now() + OUTCOME_WAIT_MS;
   while (Date.now() < deadline) {
     if (!UPWORK_LOGIN_PATH.test(new URL(page.url()).pathname)) return "signed-in";
-    if (await page.locator("#login_answer").isVisible()) return "question";
+    if (await upworkAnswer(page).first().isVisible()) return "question";
     await page.waitForTimeout(1000);
   }
   return "stuck";
 }
 
-async function upworkStuck(page: Page): Promise<LoginError> {
-  const alerts = (await page.locator("[role=alert], .has-error, .form-message-error").allInnerTexts()).map((s) => s.trim()).filter(Boolean);
-  return new LoginError(`still on the login page after submitting ("${await page.title()}"${alerts.length ? `; page says: ${alerts.join(" | ")}` : ""})`);
-}
-
 const upwork: SiteLogin = {
   homeUrl: "https://www.upwork.com/nx/find-work/",
   isLoginPage: (url) => UPWORK_LOGIN_PATH.test(url.pathname),
-  credentialFields: ["#login_username", "#login_password", "#login_answer"],
+  credentialFields: ["input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit])"],
   async signIn(page, step) {
     await step(false, async (p) => {
-      await typeSecret(await field(p, "#login_username", "email field"), credential("UPWORK_EMAIL"), "email field");
-      await p.locator("#login_password_continue").click();
+      const email = await field(p, upworkEmail(p), "the \"Username or email\" field");
+      await typeSecret(email, credential("UPWORK_EMAIL"), "email field");
+      await email.press("Enter");
     });
     const result: { outcome: UpworkOutcome } = { outcome: "stuck" };
     // Waiting for the outcome inside the step counts the redirect as this step's page load.
     await step(false, async (p) => {
-      await typeSecret(await field(p, "#login_password", "password field"), credential("UPWORK_PASSWORD"), "password field");
-      await p.locator("#login_control_continue").click();
+      const password = await field(p, upworkPassword(p), "the password field");
+      await typeSecret(password, credential("UPWORK_PASSWORD"), "password field");
+      await password.press("Enter");
       result.outcome = await upworkOutcome(p);
     });
     if (result.outcome === "question") {
       const answer = credential("UPWORK_SECURITY_ANSWER");
       await step(false, async (p) => {
-        await typeSecret(p.locator("#login_answer"), answer, "security answer field");
-        await p.locator("#login_control_continue").click();
+        const input = await field(p, upworkAnswer(p), "the security answer field");
+        await typeSecret(input, answer, "security answer field");
+        await input.press("Enter");
         result.outcome = await upworkOutcome(p);
       });
       if (result.outcome === "question") throw new LoginError("the security answer was not accepted");
     }
-    if (result.outcome !== "signed-in") throw await upworkStuck(page);
+    if (result.outcome !== "signed-in") throw new LoginError(`still on the login page after submitting (${await pageSummary(page)})`);
   },
 };
 
