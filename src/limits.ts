@@ -2,6 +2,7 @@
 // the deployment keeps one pod running (MinScale 1).
 import { isIP } from "node:net";
 import { config } from "./config.js";
+import { forbiddenPage } from "./sites.js";
 
 export class LimitError extends Error {}
 
@@ -32,12 +33,14 @@ export function isBlockedHost(host: string): boolean {
   return config.blockedHostSuffixes.some((suffix) => (suffix.startsWith(".") ? h.endsWith(suffix) : h === suffix || h.endsWith(`.${suffix}`)));
 }
 
-/** Throws unless the URL is an http(s) page on an allow-listed site. Returns the site. */
+/** Throws unless the URL is an http(s) page on an allow-listed site and not a forbidden page there. Returns the site. */
 export function checkPageUrl(url: string): string {
   const u = new URL(url);
   if (u.protocol !== "https:" && u.protocol !== "http:") throw new LimitError(`Only http and https pages can be opened, not ${u.protocol}`);
   const site = siteOf(u.hostname);
   if (!site || isBlockedHost(u.hostname)) throw new LimitError(`${u.hostname} is not on the allow-list (${config.allowedSites.join(", ")})`);
+  const forbidden = forbiddenPage(u, site);
+  if (forbidden) throw new LimitError(forbidden);
   return site;
 }
 
@@ -81,13 +84,17 @@ export async function pace(site: string): Promise<void> {
 
 // ---- Per MCP session (one agent run) ----
 
+function siteLimit(site: string): number {
+  return config.siteLimits.get(site) ?? config.maxLoadsPerSite;
+}
+
 export class Budget {
   private perSite = new Map<string, number>();
   private total = 0;
 
   check(site: string): void {
     if (this.total >= config.maxLoadsPerSession) throw new LimitError(`Page budget for this session used up (${config.maxLoadsPerSession} page loads)`);
-    if ((this.perSite.get(site) ?? 0) >= config.maxLoadsPerSite) throw new LimitError(`Page budget for ${site} used up this session (${config.maxLoadsPerSite} page loads)`);
+    if ((this.perSite.get(site) ?? 0) >= siteLimit(site)) throw new LimitError(`Page budget for ${site} used up this session (${siteLimit(site)} page loads)`);
   }
 
   count(site: string): void {
@@ -96,6 +103,6 @@ export class Budget {
   }
 
   summary(site: string): string {
-    return `${this.perSite.get(site) ?? 0}/${config.maxLoadsPerSite} on ${site}, ${this.total}/${config.maxLoadsPerSession} this session`;
+    return `${this.perSite.get(site) ?? 0}/${siteLimit(site)} on ${site}, ${this.total}/${config.maxLoadsPerSession} this session`;
   }
 }

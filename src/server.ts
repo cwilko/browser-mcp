@@ -9,7 +9,8 @@ import type { Page, Response as PwResponse } from "patchright";
 import { z } from "zod";
 import { config } from "./config.js";
 import { afterLoad, closePage, newPage, settle } from "./browser.js";
-import { Budget, checkPageUrl, checkSiteOpen, pace, serialised } from "./limits.js";
+import { Budget, checkPageUrl, checkSiteOpen, closeSite, pace, serialised } from "./limits.js";
+import { LoginError, logins } from "./sites.js";
 
 interface Session {
   transport: StreamableHTTPServerTransport;
@@ -55,8 +56,11 @@ async function describe(page: Page, session: Session, site: string, status?: num
   ].join("\n");
 }
 
-/** An action that may load a new page: paced, budgeted, serialised, and checked for bot challenges afterwards. */
-async function pageAction(session: Session, site: string, alwaysLoads: boolean, act: (page: Page) => Promise<void>) {
+/**
+ * An action that may load a new page: paced, budgeted, serialised, and checked for bot challenges afterwards. Returns
+ * the site and HTTP status if a page loaded.
+ */
+async function step(session: Session, site: string, alwaysLoads: boolean, act: (page: Page) => Promise<void>): Promise<{ site: string; status?: number }> {
   return serialised(async () => {
     checkSiteOpen(site);
     session.budget.check(site);
@@ -76,15 +80,29 @@ async function pageAction(session: Session, site: string, alwaysLoads: boolean, 
       page.off("response", onResponse);
     }
     const loaded = alwaysLoads || document !== null || page.url().split("#")[0] !== before;
-    if (!loaded) return text(await describe(page, session, site));
+    if (!loaded) return { site };
     // A click can land on another allowed site: the load counts against the site it landed on.
     const landed = currentSite(page);
     session.budget.count(landed);
     session.history.push(page.url());
     console.log(`load ${page.url()} (${session.budget.summary(landed)})`);
     await afterLoad(page, landed, document);
-    return text(await describe(page, session, landed, (document as PwResponse | null)?.status()));
+    return { site: landed, status: (document as PwResponse | null)?.status() };
   });
+}
+
+/** A step that returns the resulting page to the agent. */
+async function pageAction(session: Session, site: string, alwaysLoads: boolean, act: (page: Page) => Promise<void>) {
+  const result = await step(session, site, alwaysLoads, act);
+  return text(await describe(await pageOf(session), session, result.site, result.status));
+}
+
+/** Empties inputs that may hold a credential, so no later snapshot shows one. */
+async function clearFields(page: Page, selectors: string[]): Promise<void> {
+  for (const selector of selectors) {
+    const input = page.locator(selector);
+    if ((await input.count()) > 0) await input.fill("");
+  }
 }
 
 function buildServer(session: Session): McpServer {
@@ -179,6 +197,38 @@ function buildServer(session: Session): McpServer {
       });
     },
   );
+
+  const loginSites = config.allowedSites.filter((site) => site in logins);
+  if (loginSites.length > 0) {
+    server.registerTool(
+      "login",
+      {
+        description: `Sign in to a site with its research account and open its signed-in start page. The server holds the credentials; you never see them. Sites: ${loginSites.join(", ")}. If the browser is already signed in, it only opens the start page. Signed in, only read: never apply, message, save, buy or change settings (those pages are refused). A failed login closes the site for this run.`,
+        inputSchema: { site: z.enum(loginSites as [string, ...string[]]).describe("Site to sign in to") },
+      },
+      async ({ site }) => {
+        const recipe = logins[site];
+        await step(session, site, true, async (page) => {
+          await page.goto(recipe.homeUrl, { waitUntil: "domcontentloaded" });
+        });
+        const page = await pageOf(session);
+        if (recipe.isLoginPage(new URL(page.url()))) {
+          console.log(`signing in to ${site}`);
+          try {
+            await recipe.signIn(page, async (alwaysLoads, act) => {
+              await step(session, site, alwaysLoads, act);
+            });
+          } catch (error) {
+            await clearFields(page, recipe.credentialFields);
+            if (error instanceof LoginError) throw closeSite(site, `login failed: ${error.message}`);
+            throw error;
+          }
+          console.log(`signed in to ${site}`);
+        }
+        return text(await describe(page, session, site));
+      },
+    );
+  }
 
   server.registerTool(
     "close",

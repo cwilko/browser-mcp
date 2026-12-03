@@ -14,9 +14,22 @@ It serves streamable HTTP at `/mcp` and enforces its own limits, so an agent can
 | `type(ref, text, submit)` | Type into an input (for example a search box), optionally pressing Enter. |
 | `scroll(direction)` | Scroll to load more results. |
 | `back()` | Re-open the previous page of this session. |
+| `login(site)` | Sign in with the site's research account (only sites listed under "Logins") and open its signed-in start page. If already signed in, only opens that page. |
 | `close()` | Close the session's tab. |
 
 There is no script evaluation, file access or screenshot tool.
+
+## Logins
+
+`login(site)` signs in with a research account whose credentials come from the environment; they never appear in a tool result or log. The steps for each site are in `src/sites.ts`.
+
+| Site | Variables | Start page |
+|---|---|---|
+| `upwork.com` | `UPWORK_EMAIL`, `UPWORK_PASSWORD`, `UPWORK_SECURITY_ANSWER` (asked on a new device) | `/nx/find-work/` |
+
+The login cookies live in the Chrome profile, so one login lasts until the pod restarts. A login that fails (wrong credentials, an email code, a CAPTCHA, a page that has changed) closes the site for the session and the cooldown, like an uncleared bot check, and the credential inputs are emptied first. A missing variable is an error at login time.
+
+Signed in, the browser only reads. `src/sites.ts` lists pages it refuses to open on each site; they are checked on every top-level navigation, like the allow-list. For Upwork: proposals, messages, payments, billing, plans and Connects, contracts, reports, settings, and every account-security page except login.
 
 ## Limits
 
@@ -25,6 +38,7 @@ There is no script evaluation, file access or screenshot tool.
 | Page loads at a time, whole server | 1 | |
 | Gap between loads on a site (randomised) | 4–8 s | `MIN_DELAY_MS`, `MAX_DELAY_MS` |
 | Page loads per site per session | 60 | `MAX_LOADS_PER_SITE` |
+| Lower caps for named sites | none | `SITE_LIMITS`, for example `upwork.com:15` |
 | Page loads per session | 150 | `MAX_LOADS_PER_SESSION` |
 | Time an automatic bot check may take to clear | 20 s | `CHALLENGE_WAIT_MS` |
 | How long a site stays closed after a 429 or an uncleared bot check | 6 h | `SITE_COOLDOWN_MS` |

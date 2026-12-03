@@ -4,6 +4,7 @@
 import { chromium, type BrowserContext, type Page, type Request, type Response } from "patchright";
 import { config } from "./config.js";
 import { checkPageUrl, closeSite, isBlockedHost, siteOf } from "./limits.js";
+import { forbiddenPage } from "./sites.js";
 
 let context: Promise<BrowserContext> | undefined;
 let openPages = 0;
@@ -31,14 +32,17 @@ async function launch(): Promise<BrowserContext> {
     timezoneId: "Europe/London",
     args: ["--window-size=1366,900", "--window-position=0,0"],
   });
-  // Top-level navigations (including redirects and links clicked) only to allow-listed sites; sub-resources anywhere
+  // Top-level navigations (including redirects and links clicked) only to allow-listed sites and not to their forbidden
+  // pages (sites.ts); sub-resources anywhere
   // public, never to internal names or private addresses.
   await ctx.route("**/*", (route) => {
     const request = route.request();
-    const host = new URL(request.url()).hostname;
+    const url = new URL(request.url());
+    const host = url.hostname;
     const topLevel = isTopLevel(request);
-    if (isBlockedHost(host) || (topLevel && !siteOf(host))) {
-      console.log(`aborted request to ${host} (${topLevel ? "page" : request.resourceType()})`);
+    const site = siteOf(host);
+    if (isBlockedHost(host) || (topLevel && (!site || forbiddenPage(url, site)))) {
+      console.log(`aborted request to ${host}${topLevel && site ? url.pathname : ""} (${topLevel ? "page" : request.resourceType()})`);
       return route.abort("blockedbyclient");
     }
     return route.fallback();

@@ -21,6 +21,17 @@ function int(name: string, fallback: number): number {
   return value;
 }
 
+function siteLimits(name: string): Map<string, number> {
+  const limits = new Map<string, number>();
+  for (const entry of list(name, "")) {
+    const [site, raw] = entry.split(":");
+    const value = Number(raw);
+    if (!site || !Number.isInteger(value) || value < 0) throw new Error(`Environment variable ${name}: "${entry}" is not "site:loads"`);
+    limits.set(site, value);
+  }
+  return limits;
+}
+
 export const config = {
   port: int("PORT", 3000),
   // Callers must send "Authorization: Bearer <token>".
@@ -37,6 +48,8 @@ export const config = {
   maxDelayMs: int("MAX_DELAY_MS", 8000),
   maxLoadsPerSite: int("MAX_LOADS_PER_SITE", 60),
   maxLoadsPerSession: int("MAX_LOADS_PER_SESSION", 150),
+  // Lower per-site caps, "site:loads,..." (for example "upwork.com:15"). Other sites use MAX_LOADS_PER_SITE.
+  siteLimits: siteLimits("SITE_LIMITS"),
   challengeWaitMs: int("CHALLENGE_WAIT_MS", 20000),
   siteCooldownMs: int("SITE_COOLDOWN_MS", 6 * 60 * 60 * 1000),
 
@@ -48,4 +61,7 @@ export const config = {
 };
 
 if (config.allowedSites.length === 0) throw new Error("ALLOWED_SITES must list at least one site");
+for (const site of config.siteLimits.keys()) {
+  if (!config.allowedSites.includes(site)) throw new Error(`SITE_LIMITS names ${site}, which is not in ALLOWED_SITES`);
+}
 if (config.maxDelayMs < config.minDelayMs) throw new Error("MAX_DELAY_MS must be at least MIN_DELAY_MS");
