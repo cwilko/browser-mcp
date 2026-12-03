@@ -85,8 +85,10 @@ type UpworkOutcome = "signed-in" | "question" | "stuck";
 
 const upworkEmail = (page: Page) => page.getByRole("textbox", { name: /username or email/i });
 const upworkPassword = (page: Page) => page.locator("input[type=password]");
-// The new-device security question.
-const upworkAnswer = (page: Page) => page.getByRole("textbox", { name: /answer/i });
+// The new-device security question ("Let's make sure it's you"): a password-type input with placeholder "Your Answer",
+// and a "remember this device" checkbox.
+const upworkAnswer = (page: Page) => page.locator("input[name*=answer i], input[placeholder*=answer i]");
+const upworkRemember = (page: Page) => page.locator("input[type=checkbox][name*=remember i]");
 
 /** After a login form is submitted: the signed-in site, the new-device security question, or neither. */
 async function upworkOutcome(page: Page): Promise<UpworkOutcome> {
@@ -122,6 +124,9 @@ const upwork: SiteLogin = {
       await step(false, async (p) => {
         const input = await field(p, upworkAnswer(p), "the security answer field");
         await typeSecret(input, answer, "security answer field");
+        // Remembering the device keeps the question from coming back while the profile lasts.
+        const remember = upworkRemember(p).first();
+        if (await remember.isVisible()) await remember.check();
         await input.press("Enter");
         result.outcome = await upworkOutcome(p);
       });
