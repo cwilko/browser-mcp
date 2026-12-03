@@ -99,9 +99,11 @@ async function pageAction(session: Session, site: string, alwaysLoads: boolean, 
 
 /** Empties inputs that may hold a credential, so no later snapshot shows one. */
 async function clearFields(page: Page, selectors: string[]): Promise<void> {
+  // Set directly: fill() waits for the input to be visible, and the ones on a login step not reached are hidden.
   for (const selector of selectors) {
-    const input = page.locator(selector);
-    if ((await input.count()) > 0) await input.fill("");
+    await page.locator(selector).evaluateAll((inputs) => {
+      for (const input of inputs) (input as unknown as { value: string }).value = "";
+    });
   }
 }
 
