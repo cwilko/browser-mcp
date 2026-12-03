@@ -23,7 +23,8 @@ const forbiddenPaths: Record<string, RegExp[]> = {
   "upwork.com": [
     /^\/(ab|nx)\/(proposals|messages|payments|billing|plans|connects|settings|withdrawal|contracts|reports)(\/|$)/,
     /^\/freelancers\/settings(\/|$)/,
-    /^\/ab\/account-security\/(?!login(\/|$))/,
+    // Login and the page it redirects to after the security question stay open.
+    /^\/ab\/account-security\/(?!(login|success)(\/|$))/,
   ],
 };
 

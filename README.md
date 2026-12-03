@@ -29,7 +29,7 @@ There is no script evaluation, file access or screenshot tool.
 
 The login cookies live in the Chrome profile, so one login lasts until the pod restarts. A login that fails (wrong credentials, an email code, a CAPTCHA, a page that has changed) closes the site for the session and the cooldown, like an uncleared bot check, and the credential inputs are emptied first. A missing variable is an error at login time.
 
-Signed in, the browser only reads. `src/sites.ts` lists pages it refuses to open on each site; they are checked on every top-level navigation, like the allow-list. For Upwork: proposals, messages, payments, billing, plans and Connects, contracts, reports, settings, and every account-security page except login.
+Signed in, the browser only reads. `src/sites.ts` lists pages it refuses to open on each site; they are checked on every top-level navigation, like the allow-list. For Upwork: proposals, messages, payments, billing, plans and Connects, contracts, reports, settings, and every account-security page except login and its success redirect.
 
 ## Limits
 
